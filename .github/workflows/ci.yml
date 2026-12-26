@@ -1,0 +1,38 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        build: [debug, release]
+    steps:
+      - uses: actions/checkout@v4
+      - run: make BUILD=${{ matrix.build }}
+      - run: make BUILD=${{ matrix.build }} test
+
+  differential:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r tools/requirements.txt
+      - run: make build/sweep_a
+      - name: Sweep A
+        run: SWEEP_RANDOM=4 python tools/sweep_a.py
+      - name: Sweep B
+        run: make build/sweep_phys && python tools/sweep_b.py
+      - name: Mutation test
+        run: ./tools/mutation_test.sh
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - run: >
+          cppcheck --enable=warning,style,performance,portability
+          --error-exitcode=1 --inline-suppr -Iinclude src tests tools

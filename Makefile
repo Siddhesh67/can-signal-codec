@@ -10,7 +10,7 @@ LDFLAGS_release :=
 CFLAGS  := $(CFLAGS_COMMON) $(CFLAGS_$(BUILD))
 LDFLAGS := $(LDFLAGS_$(BUILD))
 
-SRC     := src/can_signal.c
+SRC     := src/can_signal.c src/can_sched.c
 TESTSRC := $(wildcard tests/test_*.c)
 TESTBIN := $(patsubst tests/%.c,build/%,$(TESTSRC))
 

@@ -42,3 +42,10 @@ build/sweep_phys: tools/sweep_phys.c $(SRC) | build
 .PHONY: sweep-b
 sweep-b: build/sweep_phys
 	python3 tools/sweep_b.py
+
+# Linux only: uses SocketCAN.
+build/can_node: app/can_node.c $(SRC) | build
+	$(CC) $(CFLAGS) -o $@ $< $(SRC) -lm $(LDFLAGS)
+
+.PHONY: node
+node: build/can_node

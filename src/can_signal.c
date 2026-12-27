@@ -136,7 +136,8 @@ uint32_t can_sig_encode(uint8_t payload[8], const can_signal_t *s,
                         double phys)
 {
     if (payload == NULL || !can_sig_valid(s)) return CAN_SIG_ERR_ARG;
-    if (s->factor == 0.0)                     return CAN_SIG_ERR_ARG;
+    if (s->factor == 0.0 || !isfinite(s->factor) || !isfinite(s->offset))
+        return CAN_SIG_ERR_ARG;
     if (!isfinite(phys))                      return CAN_SIG_ERR_NOTFINITE;
 
     assert(fegetround() == FE_TONEAREST);
@@ -148,21 +149,33 @@ uint32_t can_sig_encode(uint8_t payload[8], const can_signal_t *s,
         if (phys > s->max) { phys = s->max; status |= CAN_SIG_CLAMPED_LIMIT; }
     }
 
+    /* d may overflow to +/-infinity here. That is an out-of-range value,
+       not an error, and the comparisons below saturate it. It cannot be
+       NaN, because phys, offset and factor are finite. */
     double d = (phys - s->offset) / s->factor;
-    if (!isfinite(d)) return status | CAN_SIG_ERR_NOTFINITE;
     d = nearbyint(d);
 
+    if (!s->is_signed) {
+        uint64_t bits;
+        if (d < 0.0) {
+            bits = 0u;          status |= CAN_SIG_CLAMPED_FIELD;
+        } else if (d >= 18446744073709551616.0) {      /* 2^64 */
+            bits = UINT64_MAX;  status |= CAN_SIG_CLAMPED_FIELD;
+        } else {
+            bits = (uint64_t)d;
+        }
+        return status | can_sig_pack_bits(payload, s, bits);
+    }
+
     int64_t raw;
-    if (d >= 9223372036854775808.0) {
+    if (d >= 9223372036854775808.0) {                  /* 2^63 */
         raw = INT64_MAX;  status |= CAN_SIG_CLAMPED_FIELD;
     } else if (d < -9223372036854775808.0) {
         raw = INT64_MIN;  status |= CAN_SIG_CLAMPED_FIELD;
     } else {
         raw = (int64_t)d;
     }
-
-    status |= can_sig_pack_raw(payload, s, raw);
-    return status;
+    return status | can_sig_pack_raw(payload, s, raw);
 }
 
 /* Exact integer decode path.
@@ -226,10 +239,18 @@ uint32_t can_sig_decode(const uint8_t payload[8], const can_signal_t *s,
 {
     if (phys == NULL) return CAN_SIG_ERR_ARG;
 
-    int64_t  raw    = 0;
-    uint32_t status = can_sig_unpack_raw(payload, s, &raw);
-    if (status & CAN_SIG_ERR_ARG) return status;
+    uint64_t bits   = 0u;
+    uint32_t status = can_sig_unpack_bits(payload, s, &bits);
+    if (status != CAN_SIG_OK) return status;
 
-    *phys = raw_to_phys(raw, s);
+    /* Upper half of an unsigned 64-bit field does not fit int64_t. */
+    if (!s->is_signed && bits > (uint64_t)INT64_MAX) {
+        *phys = (double)bits * s->factor + s->offset;
+        return CAN_SIG_OK;
+    }
+
+    int64_t raw = 0;
+    status = can_sig_unpack_raw(payload, s, &raw);
+    *phys  = raw_to_phys(raw, s);
     return status;
 }

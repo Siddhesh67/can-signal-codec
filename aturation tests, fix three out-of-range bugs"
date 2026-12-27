@@ -1,0 +1,76 @@
+[1mdiff --git a/src/can_signal.c b/src/can_signal.c[m
+[1mindex 1d16f52..f75e8e9 100644[m
+[1m--- a/src/can_signal.c[m
+[1m+++ b/src/can_signal.c[m
+[36m@@ -136,7 +136,8 @@[m [muint32_t can_sig_encode(uint8_t payload[8], const can_signal_t *s,[m
+                         double phys)[m
+ {[m
+     if (payload == NULL || !can_sig_valid(s)) return CAN_SIG_ERR_ARG;[m
+[31m-    if (s->factor == 0.0)                     return CAN_SIG_ERR_ARG;[m
+[32m+[m[32m    if (s->factor == 0.0 || !isfinite(s->factor) || !isfinite(s->offset))[m
+[32m+[m[32m        return CAN_SIG_ERR_ARG;[m
+     if (!isfinite(phys))                      return CAN_SIG_ERR_NOTFINITE;[m
+ [m
+     assert(fegetround() == FE_TONEAREST);[m
+[36m@@ -148,21 +149,33 @@[m [muint32_t can_sig_encode(uint8_t payload[8], const can_signal_t *s,[m
+         if (phys > s->max) { phys = s->max; status |= CAN_SIG_CLAMPED_LIMIT; }[m
+     }[m
+ [m
+[32m+[m[32m    /* d may overflow to +/-infinity here. That is an out-of-range value,[m
+[32m+[m[32m       not an error, and the comparisons below saturate it. It cannot be[m
+[32m+[m[32m       NaN, because phys, offset and factor are finite. */[m
+     double d = (phys - s->offset) / s->factor;[m
+[31m-    if (!isfinite(d)) return status | CAN_SIG_ERR_NOTFINITE;[m
+     d = nearbyint(d);[m
+ [m
+[32m+[m[32m    if (!s->is_signed) {[m
+[32m+[m[32m        uint64_t bits;[m
+[32m+[m[32m        if (d < 0.0) {[m
+[32m+[m[32m            bits = 0u;          status |= CAN_SIG_CLAMPED_FIELD;[m
+[32m+[m[32m        } else if (d >= 18446744073709551616.0) {      /* 2^64 */[m
+[32m+[m[32m            bits = UINT64_MAX;  status |= CAN_SIG_CLAMPED_FIELD;[m
+[32m+[m[32m        } else {[m
+[32m+[m[32m            bits = (uint64_t)d;[m
+[32m+[m[32m        }[m
+[32m+[m[32m        return status | can_sig_pack_bits(payload, s, bits);[m
+[32m+[m[32m    }[m
+[32m+[m
+     int64_t raw;[m
+[31m-    if (d >= 9223372036854775808.0) {[m
+[32m+[m[32m    if (d >= 9223372036854775808.0) {                  /* 2^63 */[m
+         raw = INT64_MAX;  status |= CAN_SIG_CLAMPED_FIELD;[m
+     } else if (d < -9223372036854775808.0) {[m
+         raw = INT64_MIN;  status |= CAN_SIG_CLAMPED_FIELD;[m
+     } else {[m
+         raw = (int64_t)d;[m
+     }[m
+[31m-[m
+[31m-    status |= can_sig_pack_raw(payload, s, raw);[m
+[31m-    return status;[m
+[32m+[m[32m    return status | can_sig_pack_raw(payload, s, raw);[m
+ }[m
+ [m
+ /* Exact integer decode path.[m
+[36m@@ -226,10 +239,18 @@[m [muint32_t can_sig_decode(const uint8_t payload[8], const can_signal_t *s,[m
+ {[m
+     if (phys == NULL) return CAN_SIG_ERR_ARG;[m
+ [m
+[31m-    int64_t  raw    = 0;[m
+[31m-    uint32_t status = can_sig_unpack_raw(payload, s, &raw);[m
+[31m-    if (status & CAN_SIG_ERR_ARG) return status;[m
+[32m+[m[32m    uint64_t bits   = 0u;[m
+[32m+[m[32m    uint32_t status = can_sig_unpack_bits(payload, s, &bits);[m
+[32m+[m[32m    if (status != CAN_SIG_OK) return status;[m
+[32m+[m
+[32m+[m[32m    /* Upper half of an unsigned 64-bit field does not fit int64_t. */[m
+[32m+[m[32m    if (!s->is_signed && bits > (uint64_t)INT64_MAX) {[m
+[32m+[m[32m        *phys = (double)bits * s->factor + s->offset;[m
+[32m+[m[32m        return CAN_SIG_OK;[m
+[32m+[m[32m    }[m
+ [m
+[31m-    *phys = raw_to_phys(raw, s);[m
+[32m+[m[32m    int64_t raw = 0;[m
+[32m+[m[32m    status = can_sig_unpack_raw(payload, s, &raw);[m
+[32m+[m[32m    *phys  = raw_to_phys(raw, s);[m
+     return status;[m
+ }[m
